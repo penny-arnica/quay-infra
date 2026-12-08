@@ -1,0 +1,87 @@
+upstream quaystone_web {
+    server ${WEB_UPSTREAM};
+    keepalive 16;
+}
+
+upstream quaystone_api {
+    server ${API_UPSTREAM};
+    keepalive 32;
+}
+
+upstream quaystone_api_v1 {
+    server ${API_V1_UPSTREAM};
+    keepalive 8;
+}
+
+log_format gateway '$remote_addr - [$time_local] "$request" $status $body_bytes_sent '
+                   '"$http_user_agent" rt=$request_time id=$request_id';
+
+# Public app: app.quaystone.io
+server {
+    listen 8080 default_server;
+    server_name ${PUBLIC_HOST};
+    access_log /var/log/nginx/access.log gateway;
+    client_max_body_size 2m;
+
+    location = /healthz {
+        access_log off;
+        default_type text/plain;
+        return 200 "ok\n";
+    }
+
+    # Mobile app and Zapier still call the v1 API.
+    location /api/v1/ {
+        proxy_pass http://quaystone_api_v1;
+        include /etc/nginx/snippets/proxy-headers.conf;
+    }
+
+    location /api/ {
+        proxy_pass http://quaystone_api;
+        include /etc/nginx/snippets/proxy-headers.conf;
+    }
+
+    location / {
+        proxy_pass http://quaystone_web;
+        include /etc/nginx/snippets/proxy-headers.conf;
+    }
+}
+
+# Staff console: VPN only, staff sign in through oauth2-proxy (Google Workspace).
+server {
+    listen 8081;
+    server_name ${STAFF_HOST};
+    access_log /var/log/nginx/access.log gateway;
+    resolver ${NGINX_RESOLVER} valid=30s;
+    set $staff_auth ${STAFF_AUTH_URL};
+
+    allow 10.0.0.0/8;
+    deny all;
+
+    location = /oauth2/auth {
+        internal;
+        proxy_pass $staff_auth/oauth2/auth;
+        proxy_pass_request_body off;
+        proxy_set_header Content-Length "";
+        proxy_set_header Host $host;
+        proxy_set_header X-Original-URI $request_uri;
+    }
+
+    location /oauth2/ {
+        proxy_pass $staff_auth;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-Proto $scheme;
+    }
+
+    location /api/staff/ {
+        auth_request /oauth2/auth;
+        auth_request_set $staff_email $upstream_http_x_auth_request_email;
+        error_page 401 = /oauth2/sign_in;
+        proxy_pass http://quaystone_api;
+        include /etc/nginx/snippets/proxy-headers.conf;
+        proxy_set_header X-Forwarded-User $staff_email;
+    }
+
+    location / {
+        return 404;
+    }
+}

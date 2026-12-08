@@ -1,0 +1,55 @@
+{{- if .Values.reset.enabled }}
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: quaystone-reset
+  labels:
+    app.kubernetes.io/name: quaystone-reset
+    {{- include "quaystone.labels" . | nindent 4 }}
+spec:
+  schedule: {{ .Values.reset.schedule | quote }}
+  timeZone: {{ .Values.reset.timeZone }}
+  concurrencyPolicy: Forbid
+  jobTemplate:
+    spec:
+      backoffLimit: 2
+      ttlSecondsAfterFinished: 86400
+      template:
+        metadata:
+          labels:
+            app.kubernetes.io/name: quaystone-reset
+        spec:
+          restartPolicy: Never
+          automountServiceAccountToken: false
+          {{- with .Values.imagePullSecrets }}
+          imagePullSecrets:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          securityContext:
+            runAsUser: 1000
+            runAsGroup: 1000
+            fsGroup: 1000
+          containers:
+            - name: reset
+              image: {{ include "quaystone.image" (dict "root" . "image" .Values.api.image "tag" .Values.api.tag) }}
+              # Every table the seed fills. plans stays: migration 005 inserts it.
+              command: ["sh", "-c"]
+              args:
+                - >-
+                  node -e 'const { pool } = require("./dist/db.js");
+                  pool.query("TRUNCATE companies, customers, users, invoices, invoice_lines, subscriptions, email_outbox RESTART IDENTITY CASCADE").then(() => pool.end())'
+                  && node dist/db/seed.js
+              env:
+                - name: REPORTS_DIR
+                  value: /tmp/reports
+              envFrom:
+                - secretRef:
+                    name: {{ .Values.api.existingSecret }}
+              volumeMounts:
+                - name: tmp
+                  mountPath: /tmp
+              {{- include "quaystone.restrictedContainer" . | nindent 14 }}
+          volumes:
+            - name: tmp
+              emptyDir: {}
+{{- end }}

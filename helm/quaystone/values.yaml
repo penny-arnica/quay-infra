@@ -1,0 +1,60 @@
+imageRegistry: ghcr.io/eran-gitgoat-dev
+imagePullSecrets:
+  - name: ghcr-pull
+
+publicHost: demo.secure-vibe-code.com
+staffHost: support.quaystone.internal
+
+api:
+  image: quaystone-api
+  tag: "sha-e3bf0e3"
+  replicas: 2
+  existingSecret: quaystone-api
+  serviceAccount:
+    name: quaystone-api
+    roleArn: arn:aws:iam::111122223333:role/quaystone-prod-api
+  resources:
+    requests: { cpu: 250m, memory: 256Mi }
+    limits: { memory: 512Mi }
+
+apiV1:
+  enabled: true
+  image: quaystone-api
+  tag: "sha-e3bf0e3"
+  replicas: 1
+  existingSecret: quaystone-api
+  resources:
+    requests: { cpu: 100m, memory: 128Mi }
+    limits: { memory: 256Mi }
+
+web:
+  image: quaystone-web
+  tag: "sha-dbf1064"
+  replicas: 2
+  resources:
+    requests: { cpu: 50m, memory: 32Mi }
+    limits: { memory: 64Mi }
+
+gateway:
+  image: quaystone-gateway
+  tag: "sha-e61e12f"
+  replicas: 2
+  resolver: kube-dns.kube-system.svc.cluster.local
+  staffAuthUrl: http://oauth2-proxy.staff.svc.cluster.local:4180
+  resources:
+    requests: { cpu: 100m, memory: 64Mi }
+    limits: { memory: 128Mi }
+
+# Empties the app's tables and re-runs the seed with the api image and secret. Deletes all data.
+reset:
+  enabled: false
+  schedule: "0 4 * * *"
+  timeZone: America/New_York
+
+ingress:
+  className: alb
+  annotations:
+    alb.ingress.kubernetes.io/scheme: internet-facing
+    alb.ingress.kubernetes.io/target-type: ip
+    alb.ingress.kubernetes.io/listen-ports: '[{"HTTPS":443}]'
+    alb.ingress.kubernetes.io/certificate-arn: arn:aws:acm:us-east-1:111122223333:certificate/5b7e1a2c-1111-4c3d-9e8f-0a1b2c3d4e5f

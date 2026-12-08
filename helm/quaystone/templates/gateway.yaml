@@ -1,0 +1,94 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: quaystone-gateway
+  labels:
+    app.kubernetes.io/name: quaystone-gateway
+    {{- include "quaystone.labels" . | nindent 4 }}
+spec:
+  replicas: {{ .Values.gateway.replicas }}
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: quaystone-gateway
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: quaystone-gateway
+    spec:
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      containers:
+        - name: gateway
+          image: {{ include "quaystone.image" (dict "root" . "image" .Values.gateway.image "tag" .Values.gateway.tag) }}
+          ports:
+            - name: http
+              containerPort: 8080
+            - name: staff
+              containerPort: 8081
+          env:
+            - name: PUBLIC_HOST
+              value: {{ .Values.publicHost }}
+            - name: STAFF_HOST
+              value: {{ .Values.staffHost }}
+            - name: WEB_UPSTREAM
+              value: quaystone-web:8080
+            - name: API_UPSTREAM
+              value: quaystone-api:3000
+            - name: API_V1_UPSTREAM
+              value: quaystone-api-v1:3001
+            - name: NGINX_RESOLVER
+              value: {{ .Values.gateway.resolver }}
+            - name: STAFF_AUTH_URL
+              value: {{ .Values.gateway.staffAuthUrl }}
+          readinessProbe:
+            httpGet: { path: /healthz, port: http }
+          resources:
+            {{- toYaml .Values.gateway.resources | nindent 12 }}
+          volumeMounts:
+            - name: conf
+              mountPath: /etc/nginx/conf.d
+            - name: cache
+              mountPath: /var/cache/nginx
+            - name: run
+              mountPath: /tmp
+          {{- include "quaystone.restrictedContainer" . | nindent 10 }}
+      volumes:
+        - name: conf
+          emptyDir: {}
+        - name: cache
+          emptyDir: {}
+        - name: run
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: quaystone-gateway
+  labels:
+    {{- include "quaystone.labels" . | nindent 4 }}
+spec:
+  selector:
+    app.kubernetes.io/name: quaystone-gateway
+  ports:
+    - name: http
+      port: 80
+      targetPort: http
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: quaystone-gateway-staff
+  labels:
+    {{- include "quaystone.labels" . | nindent 4 }}
+  annotations:
+    service.beta.kubernetes.io/aws-load-balancer-scheme: internal
+spec:
+  type: LoadBalancer
+  selector:
+    app.kubernetes.io/name: quaystone-gateway
+  ports:
+    - name: staff
+      port: 80
+      targetPort: staff
